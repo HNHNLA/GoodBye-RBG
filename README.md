@@ -39,7 +39,7 @@ __어떻게 건강한 비판을 하고 단체를 성장시켜 로블계를 정�
 [로그 설정 보기](#로그)
 ## Chrome
 
-1. 먼저 확장 프로그램 ZIP 파일을 다운로드받습니다.
+1. [먼저 확장 프로그램 파일을 다운로드받습니다.](https://github.com/HNHNLA/GoodBye-RBG/archive/refs/heads/main.zip)
 2. 다운로드한 압축 파일(`Goodbye-RBG-main.zip`)의 **압축을 풉니다.**
    > 크롬 브라우저 정책상 `.zip` 파일 상태로는 로드할 수 없으며, `manifest.json`이 포함된 일반 폴더 형태여야 인식됩니다.
 3. 브라우저 주소창에 `chrome://extensions`를 입력해 확장 프로그램 관리 페이지로 이동합니다.
@@ -57,7 +57,7 @@ __어떻게 건강한 비판을 하고 단체를 성장시켜 로블계를 정�
 
 ### Firefox 128 이상이 필요합니다.
 
-1. 먼저 확장 프로그램 ZIP 파일을 다운로드받습니다.
+1. [먼저 확장 프로그램 파일을 다운로드받습니다.](https://github.com/HNHNLA/GoodBye-RBG/archive/refs/heads/main.zip)
 2. 다운로드한 압축 파일(`Goodbye-RBG-main.zip`)의 **압축을 풉니다.**
    > `manifest.json`이 들어 있는 폴더를 사용합니다. `.zip`을 그대로 고르면 로드되지 않습니다.
 3. 브라우저 주소창에 `about:debugging`을 입력합니다.
