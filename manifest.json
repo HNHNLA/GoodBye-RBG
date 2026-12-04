@@ -1,0 +1,52 @@
+{
+    "manifest_version": 3,
+    "name": "Goodbye RBG",
+    "version": "0.1.0",
+    "browser_specific_settings": {
+        "gecko": {
+            "id": "goodbye-rbg@local.invalid",
+            "strict_min_version": "128.0"
+        }
+    },
+    "description": "해시태그를 기반으로 양산형 로블계 채널을 식별하고 차단합니다.",
+    "icons": {
+        "48": "icon128.png",
+        "128": "icon128.png"
+    },
+    "permissions": [],
+    "host_permissions": [
+        "https://www.youtube.com/*"
+    ],
+    "web_accessible_resources": [
+        {
+            "resources": [
+                "databases/*.json"
+            ],
+            "matches": [
+                "https://www.youtube.com/*"
+            ]
+        }
+    ],
+    "content_scripts": [
+        {
+            "matches": [
+                "https://www.youtube.com/*"
+            ],
+            "js": [
+                "page.js"
+            ],
+            "run_at": "document_start",
+            "world": "MAIN"
+        },
+        {
+            "matches": [
+                "https://www.youtube.com/*"
+            ],
+            "js": [
+                "config.js",
+                "content.js"
+            ],
+            "run_at": "document_idle"
+        }
+    ]
+}
