@@ -17,6 +17,7 @@
 
     // 데이터베이스
     let blacklistTags = [];
+    let similarTagStems = [];
     let blacklistHandles = [];
     let whitelistHandles = [];
 
@@ -115,10 +116,12 @@
         try {
             const [
                 blacklist,
+                similarTags,
                 blockedChannelsDb,
                 whitelist
             ] = await Promise.all([
                 loadDatabase(CONFIG.BLACKLIST_TAGS),
+                loadDatabase(CONFIG.SIMILAR_BLACKLIST_TAGS),
                 loadDatabase(CONFIG.BLACKLIST_HANDLES),
                 loadDatabase(CONFIG.WHITELIST_HANDLES)
             ]);
@@ -127,6 +130,8 @@
             if (
                 !blacklist ||
                 !Array.isArray(blacklist.tags) ||
+                !similarTags ||
+                !Array.isArray(similarTags.tags) ||
                 !blockedChannelsDb ||
                 !Array.isArray(blockedChannelsDb.channels) ||
                 !whitelist ||
@@ -144,6 +149,15 @@
                     item.trim().length > 0
                 )
                 .map(normalize);
+
+            similarTagStems = similarTags.tags
+                .filter(item =>
+                    typeof item === "string" &&
+                    item.trim().length > 0
+                )
+                .map(item => normalize(item).replace(/^#/, ""))
+                .filter(item => item.endsWith("-") && item.length > 1)
+                .map(item => item.slice(0, -1));
 
             // 블랙리스트 로드
             blacklistHandles = blockedChannelsDb.channels
@@ -165,6 +179,7 @@
 
             log("데이터베이스 로딩 완료", {
                 blacklistTagCount: blacklistTags.length,
+                similarTagCount: similarTagStems.length,
                 blacklistChannelCount: blacklistHandles.length,
                 whitelistChannelCount: whitelistHandles.length
             });
@@ -265,9 +280,7 @@
     return null;
 }
 
-    // 해시태그 추출
-    function extractHashtags(card) {
-    const selectors = [
+    const TITLE_SELECTOR = [
         "#video-title",
         "#video-title-link",
         "a#video-title",
@@ -279,37 +292,110 @@
         "yt-formatted-string#video-title",
         ".ytp-title-link",
         ".ytp-title-text"
-    ];
+    ].join(",");
 
-    const chunks = [];
+    const DESCRIPTION_SELECTOR = [
+        "#description",
+        "#description-inline-expander",
+        "#description-text",
+        "#attributed-snippet-text",
+        "ytd-text-inline-expander",
+        "ytd-expandable-video-description-body-renderer",
+        "ytd-structured-description-content-renderer",
+        "yt-formatted-string#description",
+        "ytd-reel-player-header-renderer"
+    ].join(",");
 
-    for (const element of queryAllDeep(card, selectors.join(","))) {
+    function appendHashtagSource(chunks, element) {
         chunks.push(
-            element.getAttribute("title") || "",
-            element.getAttribute("aria-label") || "",
+            element.getAttribute?.("title") || "",
+            element.getAttribute?.("aria-label") || "",
             element.textContent || ""
         );
     }
 
-    const hashtags = chunks.join("\n").match(
-        /#[\p{L}\p{N}_]+/gu
-    ) || [];
+    function collectHashtagSources(chunks, root, selector) {
+        if (!root) {
+            return;
+        }
 
-    return [...new Set(hashtags.map(normalize))];
-}
+        if (root.matches?.(selector)) {
+            appendHashtagSource(chunks, root);
+        }
 
-    // 해시태그 검사
+        for (const element of queryAllDeep(root, selector)) {
+            appendHashtagSource(chunks, element);
+        }
+    }
+
+    function isCurrentVideo(card) {
+        const pathId = (location.pathname.match(/\/shorts\/([\w-]{6,})/) || [])[1];
+        const watchId = new URLSearchParams(location.search).get("v");
+        const currentId = pathId || watchId;
+
+        if (!currentId) {
+            return false;
+        }
+
+        const cardId = videoIdFrom(card);
+
+        if (cardId) {
+            return cardId === currentId;
+        }
+
+        if (!card.matches?.("ytd-reel-video-renderer")) {
+            return false;
+        }
+
+        const rect = card.getBoundingClientRect();
+
+        return rect.width > 0 && rect.bottom > 0 && rect.top < window.innerHeight;
+    }
+
+    // 제목과 설명에서 해시태그 추출
+    function extractHashtags(card) {
+        const chunks = [];
+
+        collectHashtagSources(chunks, card, TITLE_SELECTOR);
+        collectHashtagSources(chunks, card, DESCRIPTION_SELECTOR);
+
+        if (isCurrentVideo(card)) {
+            const roots = document.querySelectorAll([
+                "ytd-watch-metadata",
+                "ytd-engagement-panel-section-list-renderer[target-id='engagement-panel-structured-description']"
+            ].join(","));
+
+            for (const root of roots) {
+                collectHashtagSources(chunks, root, DESCRIPTION_SELECTOR);
+            }
+        }
+
+        const hashtags = chunks.join("\n").match(
+            /#[\p{L}\p{N}_]+/gu
+        ) || [];
+
+        return [...new Set(hashtags.map(normalize))];
+    }
+
+    function hashtagBody(hashtag) {
+        return normalize(hashtag).replace(/^#/, "");
+    }
+
+    // 완전 일치 태그 및 비슷한 태그를 검사
+    // 예를 들어 sim_bl_tag_db.json에 "#추천-"이 있다면 #추천, #추천추천추천, #추천떠라 등의 해시태그가 발견될 시 채널 추천 안함이 실행됩니다.
     function findBlacklistMatches(hashtags) {
         return hashtags.filter(hashtag => {
-            const normalizedHashtag = normalize(hashtag)
-                .replace(/^#/, "");
+            const body = hashtagBody(hashtag);
 
-            return blacklistTags.some(blocked => {
-                const normalizedBlocked = normalize(blocked)
-                    .replace(/^#/, "");
-
-                return normalizedHashtag === normalizedBlocked;
+            const exact = blacklistTags.some(blocked => {
+                return hashtagBody(blocked) === body;
             });
+
+            if (exact) {
+                return true;
+            }
+
+            return similarTagStems.some(stem => body.startsWith(stem));
         });
     }
 
@@ -723,6 +809,7 @@
     }
 
     // 채널 추천 안함 실행
+    // GoodBye RBG 1.0.0 만들때 이 로직을 GPT 병신새끼가 아무리 웹검색해서 최신 온클릭 구조 물어오라 해도 이미 수십번 갈엎 이전의 고인된 채널 추천 안함 온클릭 이벤트를 실행하는 코드만 뱉어서 GPT 버리고 커서로 1시간동안 프리미엄 주간풀 약 10%나 태워서 만듬 샤갈
     async function blockChannel(card, handle, matches) {
         if (card.matches?.("ytd-reel-video-renderer")) {
             const currentId = (location.pathname.match(/\/shorts\/([\w-]{6,})/) || [])[1];
