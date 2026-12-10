@@ -786,6 +786,64 @@
         });
     }
 
+    function isHomePage() {
+        return location.pathname === "/";
+    }
+
+    function isHomeLongForm(card) {
+        if (!isHomePage()) {
+            return false;
+        }
+
+        if (card.matches?.("ytm-shorts-lockup-view-model, ytd-reel-item-renderer, ytd-reel-video-renderer")) {
+            return false;
+        }
+
+        let watch = false;
+        let shorts = false;
+
+        for (const link of queryAllDeep(card, "a[href]")) {
+            const href = link.getAttribute("href") || "";
+
+            if (href.includes("/shorts/")) {
+                shorts = true;
+            }
+
+            if (/[?&]v=[\w-]{6,}/.test(href) && !href.includes("/shorts/")) {
+                watch = true;
+            }
+        }
+
+        return watch && !shorts;
+    }
+
+    function runHomeFeedback(videoId) {
+        if (!videoId) {
+            return false;
+        }
+
+        document.documentElement.dataset.rbgTarget = videoId;
+        document.documentElement.dataset.rbgResult = "";
+
+        try {
+            const view = window.wrappedJSObject || window;
+
+            if (typeof view.__rbgRunHomeFeedback === "function") {
+                view.__rbgRunHomeFeedback();
+            } else {
+                document.dispatchEvent(new CustomEvent("rbg-run-home-feedback", {
+                    bubbles: true
+                }));
+            }
+        } catch (err) {
+            document.dispatchEvent(new CustomEvent("rbg-run-home-feedback", {
+                bubbles: true
+            }));
+        }
+
+        return document.documentElement.dataset.rbgResult === "ok";
+    }
+
     function runPlayerFeedback() {
         document.documentElement.dataset.rbgResult = "";
 
@@ -810,7 +868,23 @@
 
     // 채널 추천 안함 실행
     // GoodBye RBG 1.0.0 만들때 이 로직을 GPT 병신새끼가 아무리 웹검색해서 최신 온클릭 구조 물어오라 해도 이미 수십번 갈엎 이전의 고인된 채널 추천 안함 온클릭 이벤트를 실행하는 코드만 뱉어서 GPT 버리고 커서로 1시간동안 프리미엄 주간풀 약 10%나 태워서 만듬 샤갈
+    // TODO: 곧 온디바이스 기반 AI차단으로 차단 방식을 변경할것이다.
     async function blockChannel(card, handle, matches) {
+        if (isHomePage()) {
+            if (!isHomeLongForm(card)) {
+                return false;
+            }
+
+            const ran = runHomeFeedback(videoIdFrom(card));
+
+            blockLog(ran ? "채널 추천 안함 실행:" : "채널 추천 안함 실행 실패:", {
+                channel: handle,
+                matchedTags: matches
+            });
+
+            return ran;
+        }
+
         if (card.matches?.("ytd-reel-video-renderer")) {
             const currentId = (location.pathname.match(/\/shorts\/([\w-]{6,})/) || [])[1];
             const cardId = videoIdFrom(card);
