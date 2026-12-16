@@ -103,10 +103,13 @@
         const hosts = reel ? [reel, ...reel.querySelectorAll("ytd-shorts-player-controls")] : [];
 
         for (const host of hosts) {
+            const data = signalValue(host.data);
             const candidates = [
                 host.menuButtonViewModel,
                 host.rawProps?.menuButtonViewModel,
-                host.componentProps?.menuButtonViewModel
+                host.componentProps?.menuButtonViewModel,
+                data?.reelPlayerOverlayRenderer,
+                data
             ];
 
             for (const candidate of candidates) {
