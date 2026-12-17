@@ -15,9 +15,6 @@
         "ytd-reel-video-renderer"
     ].join(",");
 
-    // 데이터베이스
-    let blacklistTags = [];
-    let similarTagStems = [];
     let blacklistHandles = [];
     let whitelistHandles = [];
 
@@ -87,127 +84,67 @@
             .toLowerCase();
     }
 
-    // 채널 핸들 정규화
     function normalizeHandle(handle) {
         return normalize(handle)
             .replace(/^\/@/, "")
             .replace(/^@/, "");
     }
 
-    // 확장 프로그램 내부 JSON 파일 읽기
     async function loadDatabase(path) {
         const url = chrome.runtime.getURL(path);
-
         const response = await fetch(url, {
             cache: "no-store"
         });
 
         if (!response.ok) {
-            throw new Error(
-                `데이터베이스 로딩 실패: ${path} (${response.status})`
-            );
+            throw new Error(`데이터베이스 로딩 실패: ${path} (${response.status})`);
         }
 
         return await response.json();
     }
 
-    // 블랙리스트, 화이트리스트 로드
     async function initializeDatabase() {
         try {
-            const [
-                blacklist,
-                similarTags,
-                blockedChannelsDb,
-                whitelist
-            ] = await Promise.all([
-                loadDatabase(CONFIG.BLACKLIST_TAGS),
-                loadDatabase(CONFIG.SIMILAR_BLACKLIST_TAGS),
+            const [blockedChannelsDb, whitelist] = await Promise.all([
                 loadDatabase(CONFIG.BLACKLIST_HANDLES),
                 loadDatabase(CONFIG.WHITELIST_HANDLES)
             ]);
 
-            // 데이터 형식 검증
             if (
-                !blacklist ||
-                !Array.isArray(blacklist.tags) ||
-                !similarTags ||
-                !Array.isArray(similarTags.tags) ||
                 !blockedChannelsDb ||
                 !Array.isArray(blockedChannelsDb.channels) ||
                 !whitelist ||
                 !Array.isArray(whitelist.channels)
             ) {
-                throw new Error(
-                    "데이터베이스 JSON 형식이 올바르지 않습니다."
-                );
+                throw new Error("데이터베이스 JSON 형식이 올바르지 않습니다.");
             }
 
-            // 해시태그 블랙리스트 로딩
-            blacklistTags = blacklist.tags
-                .filter(item =>
-                    typeof item === "string" &&
-                    item.trim().length > 0
-                )
-                .map(normalize);
-
-            similarTagStems = similarTags.tags
-                .filter(item =>
-                    typeof item === "string" &&
-                    item.trim().length > 0
-                )
-                .map(item => normalize(item).replace(/^#/, ""))
-                .filter(item => item.endsWith("-") && item.length > 1)
-                .map(item => item.slice(0, -1));
-
-            // 블랙리스트 로드
             blacklistHandles = blockedChannelsDb.channels
-                .filter(item =>
-                    typeof item === "string" &&
-                    item.trim().length > 0
-                )
+                .filter(item => typeof item === "string" && item.trim().length > 0)
                 .map(normalizeHandle);
 
-            // 화이트리스트 로드
             whitelistHandles = whitelist.channels
-                .filter(item =>
-                    typeof item === "string" &&
-                    item.trim().length > 0
-                )
+                .filter(item => typeof item === "string" && item.trim().length > 0)
                 .map(normalizeHandle);
 
             initialized = true;
-
             log("데이터베이스 로딩 완료", {
-                blacklistTagCount: blacklistTags.length,
-                similarTagCount: similarTagStems.length,
                 blacklistChannelCount: blacklistHandles.length,
                 whitelistChannelCount: whitelistHandles.length
             });
-
             scheduleScan();
-
         } catch (err) {
             initialized = false;
-
-            error(
-                "데이터베이스 초기화 실패. 필터링을 중단합니다.",
-                err
-            );
+            error("데이터베이스 초기화 실패. 필터링을 중단합니다.", err);
         }
     }
 
-    // 화이트리스트 체크
-    function isWhitelisted(handle) {
-        const normalized = normalizeHandle(handle);
-
-        return whitelistHandles.includes(normalized);
-    }
-    
-    // 블랙리스트 체크
     function isBlacklisted(handle) {
-        const normalized = normalizeHandle(handle);
+        return blacklistHandles.includes(normalizeHandle(handle));
+    }
 
-        return blacklistHandles.includes(normalized);
+    function isWhitelisted(handle) {
+        return whitelistHandles.includes(normalizeHandle(handle));
     }
 
     function readDone() {
@@ -279,125 +216,6 @@
 
     return null;
 }
-
-    const TITLE_SELECTOR = [
-        "#video-title",
-        "#video-title-link",
-        "a#video-title",
-        ".yt-lockup-metadata-view-model__title",
-        ".yt-lockup-metadata-view-model-wiz__title",
-        ".ytLockupMetadataViewModelTitle",
-        "h3.shortsLockupViewModelHostMetadataTitle",
-        "a.shortsLockupViewModelHostEndpoint",
-        "yt-formatted-string#video-title",
-        ".ytp-title-link",
-        ".ytp-title-text"
-    ].join(",");
-
-    const DESCRIPTION_SELECTOR = [
-        "#description",
-        "#description-inline-expander",
-        "#description-text",
-        "#attributed-snippet-text",
-        "ytd-text-inline-expander",
-        "ytd-expandable-video-description-body-renderer",
-        "ytd-structured-description-content-renderer",
-        "yt-formatted-string#description",
-        "ytd-reel-player-header-renderer"
-    ].join(",");
-
-    function appendHashtagSource(chunks, element) {
-        chunks.push(
-            element.getAttribute?.("title") || "",
-            element.getAttribute?.("aria-label") || "",
-            element.textContent || ""
-        );
-    }
-
-    function collectHashtagSources(chunks, root, selector) {
-        if (!root) {
-            return;
-        }
-
-        if (root.matches?.(selector)) {
-            appendHashtagSource(chunks, root);
-        }
-
-        for (const element of queryAllDeep(root, selector)) {
-            appendHashtagSource(chunks, element);
-        }
-    }
-
-    function isCurrentVideo(card) {
-        const pathId = (location.pathname.match(/\/shorts\/([\w-]{6,})/) || [])[1];
-        const watchId = new URLSearchParams(location.search).get("v");
-        const currentId = pathId || watchId;
-
-        if (!currentId) {
-            return false;
-        }
-
-        const cardId = videoIdFrom(card);
-
-        if (cardId) {
-            return cardId === currentId;
-        }
-
-        if (!card.matches?.("ytd-reel-video-renderer")) {
-            return false;
-        }
-
-        const rect = card.getBoundingClientRect();
-
-        return rect.width > 0 && rect.bottom > 0 && rect.top < window.innerHeight;
-    }
-
-    // 제목과 설명에서 해시태그 추출
-    function extractHashtags(card) {
-        const chunks = [];
-
-        collectHashtagSources(chunks, card, TITLE_SELECTOR);
-        collectHashtagSources(chunks, card, DESCRIPTION_SELECTOR);
-
-        if (isCurrentVideo(card)) {
-            const roots = document.querySelectorAll([
-                "ytd-watch-metadata",
-                "ytd-engagement-panel-section-list-renderer[target-id='engagement-panel-structured-description']"
-            ].join(","));
-
-            for (const root of roots) {
-                collectHashtagSources(chunks, root, DESCRIPTION_SELECTOR);
-            }
-        }
-
-        const hashtags = chunks.join("\n").match(
-            /#[\p{L}\p{N}_]+/gu
-        ) || [];
-
-        return [...new Set(hashtags.map(normalize))];
-    }
-
-    function hashtagBody(hashtag) {
-        return normalize(hashtag).replace(/^#/, "");
-    }
-
-    // 완전 일치 태그 및 비슷한 태그를 검사
-    // 예를 들어 sim_bl_tag_db.json에 "#추천-"이 있다면 #추천, #추천추천추천, #추천떠라 등의 해시태그가 발견될 시 채널 추천 안함이 실행됩니다.
-    function findBlacklistMatches(hashtags) {
-        return hashtags.filter(hashtag => {
-            const body = hashtagBody(hashtag);
-
-            const exact = blacklistTags.some(blocked => {
-                return hashtagBody(blocked) === body;
-            });
-
-            if (exact) {
-                return true;
-            }
-
-            return similarTagStems.some(stem => body.startsWith(stem));
-        });
-    }
 
     // 요소 화면에 표시 확인
     function isVisible(element) {
@@ -868,21 +686,9 @@
 
     // 채널 추천 안함 실행
     // GoodBye RBG 1.0.0 만들때 이 로직을 GPT 병신새끼가 아무리 웹검색해서 최신 온클릭 구조 물어오라 해도 이미 수십번 갈엎 이전의 고인된 채널 추천 안함 온클릭 이벤트를 실행하는 코드만 뱉어서 GPT 버리고 커서로 1시간동안 프리미엄 주간풀 약 10%나 태워서 만듬 샤갈
-    // TODO: 곧 온디바이스 기반 AI차단으로 차단 방식을 변경할것이다.
     async function blockChannel(card, handle, matches) {
         if (isHomePage()) {
-            if (!isHomeLongForm(card)) {
-                return false;
-            }
-
-            const ran = runHomeFeedback(videoIdFrom(card));
-
-            blockLog(ran ? "채널 추천 안함 실행:" : "채널 추천 안함 실행 실패:", {
-                channel: handle,
-                matchedTags: matches
-            });
-
-            return ran;
+            return false;
         }
 
         if (card.matches?.("ytd-reel-video-renderer")) {
@@ -966,6 +772,126 @@
         }
     }
 
+    const aiDecision = new Map();
+
+    function isCurrentShort(card) {
+        if (!card.matches?.("ytd-reel-video-renderer")) {
+            return false;
+        }
+
+        const currentId = (location.pathname.match(/\/shorts\/([\w-]{6,})/) || [])[1];
+        const cardId = videoIdFrom(card);
+        const rect = card.getBoundingClientRect();
+        const onScreen = (
+            rect.width > 50 &&
+            rect.height > 50 &&
+            rect.bottom > 0 &&
+            rect.top < window.innerHeight
+        );
+
+        return Boolean(currentId) && (!cardId || cardId === currentId) && onScreen;
+    }
+
+    function captureShortsPicture(card) {
+        const video = queryAllDeep(card, "video").find(element => element.videoWidth > 0);
+
+        if (!video) {
+            return null;
+        }
+
+        const canvas = document.createElement("canvas");
+
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+
+        return canvas;
+    }
+
+    function predictPicture(dataUrl) {
+        return new Promise((resolve, reject) => {
+            chrome.runtime.sendMessage({
+                type: "rbg-predict",
+                dataUrl
+            }, response => {
+                const message = chrome.runtime.lastError?.message || response?.error || "";
+
+                if (message) {
+                    reject(new Error(message));
+                    return;
+                }
+
+                resolve(response || { scores: [], labels: [] });
+            });
+        });
+    }
+
+    function squareCanvas(source, size) {
+        const canvas = document.createElement("canvas");
+        const side = Math.min(source.width, source.height);
+        const startX = (source.width - side) / 2;
+        const startY = (source.height - side) / 2;
+
+        canvas.width = size;
+        canvas.height = size;
+        canvas.getContext("2d").drawImage(
+            source,
+            startX,
+            startY,
+            side,
+            side,
+            0,
+            0,
+            size,
+            size
+        );
+
+        return canvas;
+    }
+
+    async function judgeShort(card, videoId) {
+        if (!videoId || aiDecision.has(videoId) || !isCurrentShort(card)) {
+            return aiDecision.has(videoId) ? aiDecision.get(videoId) : null;
+        }
+
+        const video = queryAllDeep(card, "video")[0];
+
+        if (!video || video.readyState < 2 || !video.videoWidth) {
+            return null;
+        }
+
+        const picture = await captureShortsPicture(card);
+
+        if (!picture) {
+            return null;
+        }
+
+        const inputCanvas = squareCanvas(picture, 224);
+        const prediction = await predictPicture(inputCanvas.toDataURL("image/png"));
+        const values = prediction.scores || [];
+        let bestIndex = 0;
+
+        for (let index = 1; index < values.length; index += 1) {
+            if (values[index] > values[bestIndex]) {
+                bestIndex = index;
+            }
+        }
+
+        const label = (prediction.labels || [])[bestIndex] || "";
+        const decision = {
+            block: label === "로블계임",
+            label,
+            score: values[bestIndex] || 0
+        };
+
+        aiDecision.set(videoId, decision);
+        blockLog("AI 판단:", {
+            label: decision.label,
+            score: decision.score
+        });
+        return decision;
+    }
+
     // 개별 영상 카드 검사
     async function inspectCard(card) {
         if (!initialized || !card.isConnected) {
@@ -987,43 +913,58 @@
         }
 
         const handle = getChannelHandle(card);
-        const hashtags = extractHashtags(card);
-        const matches = findBlacklistMatches(hashtags);
 
-        log("카드 진단:", {
-            handle,
-            hashtags,
-            matches,
-            whitelisted: handle ? isWhitelisted(handle) : false,
-            blacklisted: handle ? isBlacklisted(handle) : false,
-            links: [...card.querySelectorAll("a")].map(a =>
-                a.getAttribute("href")
-            )
-        });
+        if (handle && isBlacklisted(handle)) {
+            blockLog("차단 조건 충족:", {
+                handle
+            });
+
+            try {
+                const blocked = await blockChannel(card, handle, []);
+
+                if (blocked) {
+                    rememberDone(videoId);
+                }
+            } catch (err) {
+                error("채널 처리 오류:", ...(LOGGING === true ? [handle, err] : [err]));
+            }
+
+            return;
+        }
 
         if (handle && isWhitelisted(handle)) {
             log("화이트리스트 통과:", handle);
             return;
         }
 
-        const shouldBlock =
-            (handle && isBlacklisted(handle)) || matches.length > 0;
+        if (!isCurrentShort(card)) {
+            return;
+        }
 
-        if (!shouldBlock) {
+        let aiDecisionResult = null;
+
+        try {
+            aiDecisionResult = await judgeShort(card, videoId);
+        } catch (err) {
+            error("AI 판단 오류:", err);
+        }
+
+        if (!aiDecisionResult || !aiDecisionResult.block) {
             log("차단 조건 불일치:", handle);
             return;
         }
 
-        blockLog("차단 조건 충족:", {
+        blockLog("AI 차단:", {
             handle,
-            matches
+            label: aiDecisionResult.label,
+            score: aiDecisionResult.score
         });
 
         try {
             const blocked = await blockChannel(
                 card,
                 handle,
-                matches
+                []
             );
 
             if (blocked) {
@@ -1112,7 +1053,6 @@
         subtree: true
     });
 
-    // 데이터베이스 로드 후 필터 시작
     initializeDatabase();
 
     log("Goodbye RBG!");
