@@ -15,6 +15,8 @@
         "ytd-reel-video-renderer"
     ].join(",");
 
+    let blacklistTags = [];
+    let similarTagStems = [];
     let blacklistHandles = [];
     let whitelistHandles = [];
 
@@ -105,12 +107,18 @@
 
     async function initializeDatabase() {
         try {
-            const [blockedChannelsDb, whitelist] = await Promise.all([
+            const [tagDb, similarDb, blockedChannelsDb, whitelist] = await Promise.all([
+                loadDatabase(CONFIG.BLACKLIST_TAGS),
+                loadDatabase(CONFIG.SIMILAR_BLACKLIST_TAGS),
                 loadDatabase(CONFIG.BLACKLIST_HANDLES),
                 loadDatabase(CONFIG.WHITELIST_HANDLES)
             ]);
 
             if (
+                !tagDb ||
+                !Array.isArray(tagDb.tags) ||
+                !similarDb ||
+                !Array.isArray(similarDb.tags) ||
                 !blockedChannelsDb ||
                 !Array.isArray(blockedChannelsDb.channels) ||
                 !whitelist ||
@@ -118,6 +126,16 @@
             ) {
                 throw new Error("데이터베이스 JSON 형식이 올바르지 않습니다.");
             }
+
+            blacklistTags = tagDb.tags
+                .filter(item => typeof item === "string" && item.trim().length > 0)
+                .map(normalize);
+
+            similarTagStems = similarDb.tags
+                .filter(item => typeof item === "string" && item.trim().length > 0)
+                .map(item => normalize(item).replace(/^#/, ""))
+                .filter(item => item.endsWith("-") && item.length > 1)
+                .map(item => item.slice(0, -1));
 
             blacklistHandles = blockedChannelsDb.channels
                 .filter(item => typeof item === "string" && item.trim().length > 0)
@@ -129,6 +147,8 @@
 
             initialized = true;
             log("데이터베이스 로딩 완료", {
+                blacklistTagCount: blacklistTags.length,
+                similarTagCount: similarTagStems.length,
                 blacklistChannelCount: blacklistHandles.length,
                 whitelistChannelCount: whitelistHandles.length
             });
@@ -216,6 +236,84 @@
 
     return null;
 }
+
+    const TITLE_SELECTOR = [
+        "#video-title",
+        "#video-title-link",
+        "a#video-title",
+        ".yt-lockup-metadata-view-model__title",
+        ".yt-lockup-metadata-view-model-wiz__title",
+        ".ytLockupMetadataViewModelTitle",
+        "h3.shortsLockupViewModelHostMetadataTitle",
+        "a.shortsLockupViewModelHostEndpoint",
+        "yt-formatted-string#video-title",
+        ".ytp-title-link",
+        ".ytp-title-text"
+    ].join(",");
+
+    const DESCRIPTION_SELECTOR = [
+        "#description",
+        "#description-inline-expander",
+        "#description-text",
+        "#attributed-snippet-text",
+        "ytd-text-inline-expander",
+        "ytd-expandable-video-description-body-renderer",
+        "ytd-structured-description-content-renderer",
+        "yt-formatted-string#description",
+        "ytd-reel-player-header-renderer"
+    ].join(",");
+
+    function appendHashtagSource(chunks, element) {
+        chunks.push(
+            element.getAttribute?.("title") || "",
+            element.getAttribute?.("aria-label") || "",
+            element.textContent || ""
+        );
+    }
+
+    function collectHashtagSources(chunks, root, selector) {
+        if (!root) {
+            return;
+        }
+
+        if (root.matches?.(selector)) {
+            appendHashtagSource(chunks, root);
+        }
+
+        for (const element of queryAllDeep(root, selector)) {
+            appendHashtagSource(chunks, element);
+        }
+    }
+
+    function extractHashtags(card) {
+        const chunks = [];
+
+        collectHashtagSources(chunks, card, TITLE_SELECTOR);
+        collectHashtagSources(chunks, card, DESCRIPTION_SELECTOR);
+
+        const hashtags = chunks.join("\n").match(
+            /#[\p{L}\p{N}_]+/gu
+        ) || [];
+
+        return [...new Set(hashtags.map(normalize))];
+    }
+
+    function hashtagBody(hashtag) {
+        return normalize(hashtag).replace(/^#/, "");
+    }
+
+    function findBlacklistMatches(hashtags) {
+        return hashtags.filter(hashtag => {
+            const body = hashtagBody(hashtag);
+            const exact = blacklistTags.some(blocked => hashtagBody(blocked) === body);
+
+            if (exact) {
+                return true;
+            }
+
+            return similarTagStems.some(stem => stem.length > 0 && body.startsWith(stem));
+        });
+    }
 
     // 요소 화면에 표시 확인
     function isVisible(element) {
@@ -688,7 +786,18 @@
     // GoodBye RBG 1.0.0 만들때 이 로직을 GPT 병신새끼가 아무리 웹검색해서 최신 온클릭 구조 물어오라 해도 이미 수십번 갈엎 이전의 고인된 채널 추천 안함 온클릭 이벤트를 실행하는 코드만 뱉어서 GPT 버리고 커서로 1시간동안 프리미엄 주간풀 약 10%나 태워서 만듬 샤갈
     async function blockChannel(card, handle, matches) {
         if (isHomePage()) {
-            return false;
+            if (!isHomeLongForm(card)) {
+                return false;
+            }
+
+            const ran = runHomeFeedback(videoIdFrom(card));
+
+            blockLog(ran ? "채널 추천 안함 실행:" : "채널 추천 안함 실행 실패:", {
+                channel: handle,
+                matchedTags: matches
+            });
+
+            return ran;
         }
 
         if (card.matches?.("ytd-reel-video-renderer")) {
@@ -934,6 +1043,31 @@
 
         if (handle && isWhitelisted(handle)) {
             log("화이트리스트 통과:", handle);
+            return;
+        }
+
+        if (isHomeLongForm(card)) {
+            const matches = findBlacklistMatches(extractHashtags(card));
+
+            if (matches.length === 0) {
+                return;
+            }
+
+            blockLog("차단 조건 충족:", {
+                handle,
+                matches
+            });
+
+            try {
+                const blocked = await blockChannel(card, handle, matches);
+
+                if (blocked) {
+                    rememberDone(videoId);
+                }
+            } catch (err) {
+                error("채널 처리 오류:", ...(LOGGING === true ? [handle, err] : [err]));
+            }
+
             return;
         }
 

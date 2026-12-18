@@ -1,7 +1,7 @@
 {
     "manifest_version": 3,
     "name": "Goodbye RBG",
-    "version": "2.0.0",
+    "version": "2.0.1",
     "browser_specific_settings": {
         "gecko": {
             "id": "{13b7295e-63d6-4566-b40f-2d677612021f}",
@@ -11,12 +11,14 @@
             }
         }
     },
-    "description": "해시태그를 기반으로 양산형 로블계 채널을 식별하고 차단합니다.",
+    "description": "AI 기반으로 양산형 로블계 채널을 식별하고 차단합니다.",
     "icons": {
         "48": "icon128.png",
         "128": "icon128.png"
     },
-    "permissions": [],
+    "permissions": [
+        "offscreen"
+    ],
     "background": {
         "scripts": ["background.js"],
         "service_worker": "background.js"
@@ -34,6 +36,8 @@
     "web_accessible_resources": [
         {
             "resources": [
+                "databases/bl_tag_db.json",
+                "databases/sim_bl_tag_db.json",
                 "databases/bl_yb_db.json",
                 "databases/wl_yb_db.json",
                 "model/*"

@@ -83,8 +83,8 @@ async function ensureOffscreen() {
 
     await chrome.offscreen.createDocument({
         url: "offscreen.html",
-        reasons: ["WORKERS"],
-        justification: "Run the local shorts image model outside the YouTube page."
+        reasons: ["IFRAME_SCRIPTING"],
+        justification: "Run the local shorts image model in a sandboxed frame."
     });
 }
 

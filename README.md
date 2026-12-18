@@ -57,10 +57,10 @@ __어떻게 건강한 비판을 하고 단체를 성장시켜 로블계를 정�
 
 ### Firefox 128 이상이 필요합니다.
 
-1. [먼저 확장 프로그램을 다운로드받습니다.](https://github.com/HNHNLA/GoodBye-RBG/releases/download/v2.0.0/GoodBye-RBG-2.0.0.xpi)
+1. [먼저 확장 프로그램을 다운로드받습니다.](https://github.com/HNHNLA/GoodBye-RBG/releases/download/v2.0.1/GoodBye-RBG-2.0.1.xpi)
 2. 브라우저 주소창에 `about:addons`를 입력합니다.
 3. 오른쪽 톱니바퀴를 누르고 **파일에서 부가 기능 설치**를 선택합니다.
-4. 받은 `GoodBye-RBG-2.0.0.xpi` 파일을 고르고 **추가**를 누릅니다.
+4. 받은 `GoodBye-RBG-2.0.1.xpi` 파일을 고르고 **추가**를 누릅니다.
 5. 이제 유튜브에 접속하면 로블계 영상이 감지될 때마다 자동으로 **"채널 추천 안 함"**이 실행됩니다.
    > Firefox를 껐다 켜도 설치는 유지됩니다.
 

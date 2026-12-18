@@ -25,6 +25,29 @@ function modelPayload() {
     return modelPayloadTask;
 }
 
+const sandboxReadyPromise = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+        reject(new Error("AI 샌드박스를 열지 못했습니다."));
+    }, 20000);
+
+    function done() {
+        clearTimeout(timer);
+        frame.dataset.loaded = "1";
+        resolve();
+    }
+
+    if (frame.dataset.loaded === "1") {
+        done();
+        return;
+    }
+
+    frame.addEventListener("load", done, { once: true });
+});
+
+function sandboxReady() {
+    return sandboxReadyPromise;
+}
+
 function predict(dataUrl) {
     const requestId = Math.random().toString(36).slice(2);
 
@@ -41,7 +64,7 @@ function predict(dataUrl) {
         }
 
         window.addEventListener("message", onMessage);
-        modelPayload().then(payload => {
+        sandboxReady().then(() => modelPayload()).then(payload => {
             frame.contentWindow.postMessage({
                 type: "rbg-predict",
                 requestId,
