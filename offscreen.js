@@ -1,28 +1,64 @@
 const frame = document.getElementById("sandbox");
-let modelPayloadTask = null;
 
-function modelPayload() {
-    if (!modelPayloadTask) {
-        modelPayloadTask = (async () => {
-            const modelResponse = await fetch(chrome.runtime.getURL("model/model.json"));
-            const metadataResponse = await fetch(chrome.runtime.getURL("model/metadata.json"));
-            const weightResponse = await fetch(chrome.runtime.getURL("model/weights.bin"));
-            const model = await modelResponse.json();
-            const metadata = await metadataResponse.json();
+const MODEL_DIRS = {
+    shorts: "model/shorts",
+    longform: "model/longform"
+};
+const modelPayloadTasks = new Map();
+const sentModels = new Set();
+
+async function fetchModelFile(path) {
+    const response = await fetch(chrome.runtime.getURL(path));
+
+    if (!response.ok) {
+        throw new Error(`AI 모델 파일을 읽지 못했습니다: ${path}`);
+    }
+
+    return response;
+}
+
+function modelPayload(modelKey) {
+    if (!modelPayloadTasks.has(modelKey)) {
+        const dir = MODEL_DIRS[modelKey];
+
+        modelPayloadTasks.set(modelKey, (async () => {
+            const model = await (await fetchModelFile(`${dir}/model.json`)).json();
+            const metadata = await (await fetchModelFile(`${dir}/metadata.json`)).json();
+            const weightData = await (await fetchModelFile(`${dir}/weights.bin`)).arrayBuffer();
 
             return {
                 modelTopology: model.modelTopology,
-                weightSpecs: model.weightsManifest[0].weights,
-                weightData: await weightResponse.arrayBuffer(),
+                weightSpecs: model.weightsManifest.flatMap(group => group.weights),
+                weightData,
                 labels: metadata.labels || []
             };
         })().catch(err => {
-            modelPayloadTask = null;
+            modelPayloadTasks.delete(modelKey);
             throw err;
-        });
+        }));
     }
 
-    return modelPayloadTask;
+    return modelPayloadTasks.get(modelKey);
+}
+
+async function sendPredict(frame, requestId, modelKey, dataUrl) {
+    const payload = sentModels.has(modelKey) ? {} : await modelPayload(modelKey);
+
+    frame.contentWindow.postMessage({
+        ...payload,
+        type: "rbg-predict",
+        requestId,
+        modelKey,
+        dataUrl
+    }, "*");
+}
+
+function noteResult(modelKey, data) {
+    if (data.error) {
+        sentModels.delete(modelKey);
+    } else {
+        sentModels.add(modelKey);
+    }
 }
 
 const sandboxReadyPromise = new Promise((resolve, reject) => {
@@ -48,7 +84,7 @@ function sandboxReady() {
     return sandboxReadyPromise;
 }
 
-function predict(dataUrl) {
+function predict(modelKey, dataUrl) {
     const requestId = Math.random().toString(36).slice(2);
 
     return new Promise(resolve => {
@@ -60,21 +96,12 @@ function predict(dataUrl) {
             }
 
             window.removeEventListener("message", onMessage);
+            noteResult(modelKey, data);
             resolve(data);
         }
 
         window.addEventListener("message", onMessage);
-        sandboxReady().then(() => modelPayload()).then(payload => {
-            frame.contentWindow.postMessage({
-                type: "rbg-predict",
-                requestId,
-                dataUrl,
-                modelTopology: payload.modelTopology,
-                weightSpecs: payload.weightSpecs,
-                weightData: payload.weightData,
-                labels: payload.labels
-            }, "*");
-        }).catch(err => {
+        sandboxReady().then(() => sendPredict(frame, requestId, modelKey, dataUrl)).catch(err => {
             window.removeEventListener("message", onMessage);
             resolve({ error: String(err) });
         });
@@ -86,7 +113,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return;
     }
 
-    predict(message.dataUrl).then(result => {
+    predict(message.model === "longform" ? "longform" : "shorts", message.dataUrl).then(result => {
         sendResponse(result);
     });
 

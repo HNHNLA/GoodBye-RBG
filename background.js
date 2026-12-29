@@ -1,31 +1,129 @@
 let sandboxFrame = null;
-let modelPayloadTask = null;
+let sandboxFrameTask = null;
+let offscreenTask = null;
 
-function modelPayload() {
-    if (!modelPayloadTask) {
-        modelPayloadTask = (async () => {
-            const modelResponse = await fetch(chrome.runtime.getURL("model/model.json"));
-            const metadataResponse = await fetch(chrome.runtime.getURL("model/metadata.json"));
-            const weightResponse = await fetch(chrome.runtime.getURL("model/weights.bin"));
-            const model = await modelResponse.json();
-            const metadata = await metadataResponse.json();
+
+const MODEL_DIRS = {
+    shorts: "model/shorts",
+    longform: "model/longform"
+};
+const modelPayloadTasks = new Map();
+const sentModels = new Set();
+
+async function fetchModelFile(path) {
+    const response = await fetch(chrome.runtime.getURL(path));
+
+    if (!response.ok) {
+        throw new Error(`AI 모델 파일을 읽지 못했습니다: ${path}`);
+    }
+
+    return response;
+}
+
+function modelPayload(modelKey) {
+    if (!modelPayloadTasks.has(modelKey)) {
+        const dir = MODEL_DIRS[modelKey];
+
+        modelPayloadTasks.set(modelKey, (async () => {
+            const model = await (await fetchModelFile(`${dir}/model.json`)).json();
+            const metadata = await (await fetchModelFile(`${dir}/metadata.json`)).json();
+            const weightData = await (await fetchModelFile(`${dir}/weights.bin`)).arrayBuffer();
 
             return {
                 modelTopology: model.modelTopology,
-                weightSpecs: model.weightsManifest[0].weights,
-                weightData: await weightResponse.arrayBuffer(),
+                weightSpecs: model.weightsManifest.flatMap(group => group.weights),
+                weightData,
                 labels: metadata.labels || []
             };
         })().catch(err => {
-            modelPayloadTask = null;
+            modelPayloadTasks.delete(modelKey);
             throw err;
+        }));
+    }
+
+    return modelPayloadTasks.get(modelKey);
+}
+
+async function thumbnailDataUrl(videoId) {
+    if (!/^[\w-]{6,}$/.test(videoId || "")) {
+        throw new Error("영상 ID가 올바르지 않습니다.");
+    }
+
+    const response = await fetch(`https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`, {
+        credentials: "omit",
+        signal: AbortSignal.timeout(10000)
+    });
+
+    if (!response.ok) {
+        throw new Error(`썸네일을 불러오지 못했습니다. (${response.status})`);
+    }
+
+    const bitmap = await createImageBitmap(await response.blob());
+    const side = Math.min(bitmap.width, bitmap.height);
+    const canvas = new OffscreenCanvas(224, 224);
+
+    canvas.getContext("2d").drawImage(
+        bitmap,
+        (bitmap.width - side) / 2,
+        (bitmap.height - side) / 2,
+        side,
+        side,
+        0,
+        0,
+        224,
+        224
+    );
+    bitmap.close();
+
+    const bytes = new Uint8Array(await (await canvas.convertToBlob({ type: "image/png" })).arrayBuffer());
+    let binary = "";
+
+    for (let index = 0; index < bytes.length; index += 8192) {
+        binary += String.fromCharCode(...bytes.subarray(index, index + 8192));
+    }
+
+    return "data:image/png;base64," + btoa(binary);
+}
+
+async function sendPredict(frame, requestId, modelKey, dataUrl) {
+    const payload = sentModels.has(modelKey) ? {} : await modelPayload(modelKey);
+
+    frame.contentWindow.postMessage({
+        ...payload,
+        type: "rbg-predict",
+        requestId,
+        modelKey,
+        dataUrl
+    }, "*");
+}
+
+function noteResult(modelKey, data) {
+    if (data.error) {
+        sentModels.delete(modelKey);
+    } else {
+        sentModels.add(modelKey);
+    }
+}
+
+function ensureSandboxFrame() {
+    if (!sandboxFrameTask) {
+        sandboxFrameTask = new Promise((resolve, reject) => {
+            sandboxFrame = document.createElement("iframe");
+            sandboxFrame.hidden = true;
+            sandboxFrame.src = chrome.runtime.getURL("sandbox.html");
+            sandboxFrame.onload = () => resolve();
+            sandboxFrame.onerror = () => {
+                sandboxFrameTask = null;
+                reject(new Error("AI 샌드박스를 열지 못했습니다."));
+            };
+            (document.body || document.documentElement).appendChild(sandboxFrame);
         });
     }
 
-    return modelPayloadTask;
+    return sandboxFrameTask;
 }
 
-function framePredict(dataUrl) {
+function framePredict(modelKey, dataUrl) {
     const requestId = Math.random().toString(36).slice(2);
 
     return new Promise((resolve, reject) => {
@@ -38,41 +136,32 @@ function framePredict(dataUrl) {
                 }
 
                 window.removeEventListener("message", onMessage);
+                noteResult(modelKey, data);
                 resolve(data);
             }
 
             window.addEventListener("message", onMessage);
-            modelPayload().then(payload => {
-                sandboxFrame.contentWindow.postMessage({
-                    type: "rbg-predict",
-                    requestId,
-                    dataUrl,
-                    modelTopology: payload.modelTopology,
-                    weightSpecs: payload.weightSpecs,
-                    weightData: payload.weightData,
-                    labels: payload.labels
-                }, "*");
-            }).catch(err => {
+            ensureSandboxFrame().then(() => sendPredict(sandboxFrame, requestId, modelKey, dataUrl)).catch(err => {
                 window.removeEventListener("message", onMessage);
                 reject(err);
             });
         }
 
-        if (sandboxFrame && sandboxFrame.contentWindow) {
-            ready();
-            return;
-        }
-
-        sandboxFrame = document.createElement("iframe");
-        sandboxFrame.hidden = true;
-        sandboxFrame.src = chrome.runtime.getURL("sandbox.html");
-        sandboxFrame.onload = ready;
-        sandboxFrame.onerror = () => reject(new Error("AI 샌드박스를 열지 못했습니다."));
-        (document.body || document.documentElement).appendChild(sandboxFrame);
+        ready();
     });
 }
 
-async function ensureOffscreen() {
+function ensureOffscreen() {
+    if (!offscreenTask) {
+        offscreenTask = createOffscreen().finally(() => {
+            offscreenTask = null;
+        });
+    }
+
+    return offscreenTask;
+}
+
+async function createOffscreen() {
     const contexts = await chrome.runtime.getContexts({
         contextTypes: ["OFFSCREEN_DOCUMENT"]
     });
@@ -84,7 +173,7 @@ async function ensureOffscreen() {
     await chrome.offscreen.createDocument({
         url: "offscreen.html",
         reasons: ["IFRAME_SCRIPTING"],
-        justification: "Run the local shorts image model in a sandboxed frame."
+        justification: "Run the local image models in a sandboxed frame."
     });
 }
 
@@ -105,17 +194,24 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         });
     };
 
+    const modelKey = message.model === "longform" ? "longform" : "shorts";
+
+    const picture = modelKey === "longform"
+        ? thumbnailDataUrl(message.videoId)
+        : Promise.resolve(message.dataUrl);
+
     if (typeof document !== "undefined") {
-        framePredict(message.dataUrl).then(respond).catch(err => {
+        picture.then(dataUrl => framePredict(modelKey, dataUrl)).then(respond).catch(err => {
             sendResponse({ scores: [], labels: [], error: String(err) });
         });
         return true;
     }
 
-    ensureOffscreen().then(() => {
+    Promise.all([ensureOffscreen(), picture]).then(([, dataUrl]) => {
         return chrome.runtime.sendMessage({
             type: "rbg-predict-sandbox",
-            dataUrl: message.dataUrl
+            model: modelKey,
+            dataUrl
         });
     }).then(result => {
         sendResponse(result || { scores: [], labels: [], error: "AI 판별 응답이 없습니다." });

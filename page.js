@@ -225,6 +225,62 @@
         document.documentElement.dataset.rbgResult = "miss";
     }
 
+    function collectHandles(root, handles) {
+        const seen = new Set();
+        const stack = [root];
+        let steps = 0;
+
+        while (stack.length && steps < 4000) {
+            const value = stack.pop();
+
+            steps += 1;
+
+            if (!value || typeof value !== "object" || seen.has(value) || value.nodeType) {
+                continue;
+            }
+
+            seen.add(value);
+
+            const base = value.browseEndpoint?.canonicalBaseUrl;
+
+            if (typeof base === "string" && base.startsWith("/@")) {
+                handles.add(base.slice(1));
+            }
+
+            for (const key of Object.keys(value)) {
+                if (key !== "menuButton") {
+                    stack.push(value[key]);
+                }
+            }
+        }
+    }
+
+    function readHomeHandles() {
+        const videoId = document.documentElement.dataset.rbgTarget || "";
+        const handles = new Set();
+        const card = videoId ? homeCard(videoId) : null;
+
+        if (card) {
+            const lockup = card.matches("yt-lockup-view-model")
+                ? card
+                : card.querySelector("yt-lockup-view-model");
+            const richData = signalValue(card.data);
+            const data = signalValue(signalValue(lockup?.componentProps)?.data) ||
+                signalValue(signalValue(lockup?.rawProps)?.data) ||
+                richData?.content?.lockupViewModel;
+
+            if (data?.metadata && (!data.contentId || data.contentId === videoId)) {
+                collectHandles(data.metadata, handles);
+            } else if (richData?.content?.videoRenderer?.videoId === videoId) {
+                collectHandles(richData.content.videoRenderer.ownerText, handles);
+            }
+        }
+
+        document.documentElement.dataset.rbgHandles = [...handles].join(" ");
+    }
+
+    window.__rbgReadHomeHandles = readHomeHandles;
+    document.addEventListener("rbg-read-home-handles", readHomeHandles);
     window.__rbgRunFeedback = run;
     window.__rbgRunHomeFeedback = runHome;
     document.addEventListener("rbg-run-feedback", run);

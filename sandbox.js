@@ -1,8 +1,14 @@
-let modelTask = null;
+const modelTasks = new Map();
 
 function loadModel(payload) {
-    if (!modelTask) {
-        modelTask = tf.loadLayersModel(tf.io.fromMemory({
+    const modelKey = payload.modelKey || "shorts";
+
+    if (!modelTasks.has(modelKey)) {
+        if (!payload.modelTopology) {
+            return Promise.reject(new Error("AI 모델이 아직 전달되지 않았습니다."));
+        }
+
+        modelTasks.set(modelKey, tf.loadLayersModel(tf.io.fromMemory({
             modelTopology: payload.modelTopology,
             weightSpecs: payload.weightSpecs,
             weightData: payload.weightData
@@ -12,12 +18,12 @@ function loadModel(payload) {
                 labels: payload.labels || []
             };
         }).catch(err => {
-            modelTask = null;
+            modelTasks.delete(modelKey);
             throw err;
-        });
+        }));
     }
 
-    return modelTask;
+    return modelTasks.get(modelKey);
 }
 
 function loadImage(url) {
